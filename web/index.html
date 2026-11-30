@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A LAN arena shooter for 2–16 players. Enter your host's code to join Switchyard.">
+  <meta name="theme-color" content="#161a18">
+  <title>Bounty Yard</title>
+  <link rel="stylesheet" href="./yard.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <canvas id="view" aria-label="Switchyard 3D arena"></canvas>
+  <div id="scrim" aria-hidden="true"></div>
+  <header id="header">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 2 36 11v18l-16 9-16-9V11Zm0 7-10 6v10l10 6 10-6V15Z" fill="currentColor"/><path d="m20 14 6 6-6 6-6-6Z" fill="currentColor"/></svg>
+      <span>BOUNTY<span class="brand-light">YARD</span></span>
+    </div>
+    <button id="leave" class="quiet hidden" type="button">Leave lobby</button>
+    <span id="connection" class="status"><i></i> LAN multiplayer</span>
+  </header>
+
+  <main id="entry" class="screen">
+    <div class="entry-content">
+      <div class="kicker"><span></span><span id="entry-label">LAN ARENA SHOOTER</span></div>
+      <h1>BOUNTY<br><em>YARD<span>.</span></em></h1>
+      <p id="entry-intro" class="intro">Take their bounty. Keep yours.</p>
+      <form id="join-form" autocomplete="off">
+        <div class="fields">
+          <label>PLAYER NAME<input id="name" name="name" maxlength="18" required placeholder="Your name"></label>
+          <label id="code-label">JOIN CODE<input id="code" name="code" maxlength="8" pattern="[A-Fa-f0-9]{8}" required placeholder="8 HEX CHARACTERS" autocapitalize="characters" spellcheck="false"></label>
+        </div>
+        <button id="join" class="primary join" type="submit"><span>Join lobby</span><span aria-hidden="true">↗</span></button>
+        <p id="entry-error" class="message" role="status"></p>
+      </form>
+    </div>
+    <aside id="location" class="location">
+      <div class="sector-icon" aria-hidden="true">⌖</div>
+      <div><small>ARENA</small><strong>Switchyard</strong></div>
+      <span>2–16 players</span>
+    </aside>
+  </main>
+
+  <main id="lobby" class="screen hidden">
+    <div class="lobby-content">
+      <div class="lobby-heading">
+        <div><div class="kicker"><span></span> SWITCHYARD</div><h2>Match lobby</h2></div>
+        <div id="invite" class="invite hidden">
+          <label for="invite-code">SHARE JOIN CODE</label>
+          <div class="invite-row"><select id="invite-code" aria-label="LAN adapter and join code"></select><button id="copy" class="quiet" type="button">Copy</button></div>
+          <small id="invite-address"></small>
+        </div>
+      </div>
+      <div class="lobby-grid">
+        <section class="panel">
+          <div class="panel-title"><h3>Players</h3><span id="player-count"></span></div>
+          <ul id="roster"></ul>
+        </section>
+        <section class="panel">
+          <div class="panel-title"><h3>Match rules</h3></div>
+          <form id="settings">
+            <label>MODE<select id="mode"><option value="ffa">Free-for-all</option><option value="teams">Teams</option></select></label>
+            <label id="teams-field" class="hidden">TEAM ASSIGNMENT<select id="teams"><option value="random">Random each round</option><option value="manual">Host assigns players</option></select></label>
+            <div class="fields">
+              <label>WIN CONDITION<select id="goal"><option value="time">Time limit</option><option value="bounty">Bounty target</option></select></label>
+              <label><span id="limit-label">MINUTES</span><select id="limit"></select></label>
+            </div>
+          </form>
+          <p id="rule-help" class="muted"></p>
+          <button id="start" class="primary hidden" type="button">Start round <span aria-hidden="true">↗</span></button>
+          <p id="lobby-status" class="message" role="status"></p>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <main id="game" class="screen hidden">
+    <div id="match-info">
+      <span id="game-mode"></span><strong id="clock"></strong><span id="team-score"></span>
+    </div>
+    <div id="kill-feed" aria-live="off"></div>
+    <div id="hud" class="hidden">
+      <div id="crosshair" aria-hidden="true"></div>
+      <div id="damage" aria-hidden="true"></div>
+      <div id="protection"></div>
+      <div id="hud-bottom">
+        <div class="hud-stat"><small>HEALTH</small><strong id="health"></strong></div>
+        <div class="hud-stat bounty"><small>BOUNTY</small><strong id="own-bounty"></strong></div>
+        <div class="hud-stat ammo"><small id="hud-weapon"></small><strong id="ammo"></strong></div>
+      </div>
+    </div>
+    <div id="pause" class="center-panel hidden">
+      <h2>Ready to move?</h2>
+      <p>Click below to capture the mouse.</p>
+      <button id="resume" class="primary" type="button">Return to match</button>
+      <p id="pointer-status" class="message" role="status"></p>
+    </div>
+    <div id="deploy" class="center-panel wide hidden">
+      <div class="kicker"><span></span> SWITCHYARD</div>
+      <h2 id="deploy-title">Choose your weapon</h2>
+      <p id="deploy-description"></p>
+      <div id="loadout" aria-label="Weapon choices">
+        <button type="button" data-weapon="pulse" aria-pressed="true"><span>01</span><strong>Pulse</strong><small>Rapid fire · 24 charge</small></button>
+        <button type="button" data-weapon="scatter" aria-pressed="false"><span>02</span><strong>Scatter</strong><small>Close range · 6 charge</small></button>
+        <button type="button" data-weapon="rail" aria-pressed="false"><span>03</span><strong>Rail</strong><small>Long range · 8 charge</small></button>
+      </div>
+      <button id="deploy-button" class="primary" type="button">Deploy</button>
+      <button id="next-round" class="primary hidden" type="button">Back to lobby</button>
+      <p id="game-status" class="message" role="status"></p>
+    </div>
+    <div id="scoreboard" class="center-panel hidden">
+      <h2>Scoreboard</h2>
+      <table><thead><tr><th scope="col">Player</th><th scope="col">Bounty</th><th scope="col">Elims</th><th scope="col">Deaths</th></tr></thead><tbody id="score-rows"></tbody></table>
+    </div>
+  </main>
+
+  <footer id="footer"><span>BOUNTY YARD</span><span id="controls"><kbd>W A S D</kbd> Move <kbd>Mouse</kbd> Aim <kbd>Click</kbd> Shoot <kbd>R</kbd> Reload <kbd>Tab</kbd> Scores</span></footer>
+  <noscript><p class="fatal">Enable JavaScript to play Bounty Yard.</p></noscript>
+</body>
+</html>
