@@ -1,0 +1,5 @@
+[
+  {"id": "switchyard", "file": "arena.json"},
+  {"id": "drydock", "file": "drydock.json"},
+  {"id": "quarry", "file": "quarry.json"}
+]

@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="A LAN arena shooter for 2–16 players. Enter your host's code to join Switchyard.">
+  <meta name="description" content="A LAN arena shooter for 2–16 players. Join with your host's invite link or code.">
   <meta name="theme-color" content="#161a18">
   <title>Bounty Yard</title>
-  <link rel="stylesheet" href="./yard.css">
-  <script type="module" src="./app.js"></script>
+  <link rel="stylesheet" href="./yard.css?v=4">
+  <script type="module" src="./app.js?v=4"></script>
 </head>
 <body>
-  <canvas id="view" aria-label="Switchyard 3D arena"></canvas>
+  <canvas id="view" aria-label="3D arena"></canvas>
   <div id="scrim" aria-hidden="true"></div>
   <header id="header">
     <div class="brand">
@@ -37,7 +37,7 @@
     </div>
     <aside id="location" class="location">
       <div class="sector-icon" aria-hidden="true">⌖</div>
-      <div><small>ARENA</small><strong>Switchyard</strong></div>
+      <div><small>3 ARENAS</small><strong>Switchyard · Drydock · Quarry</strong></div>
       <span>2–16 players</span>
     </aside>
   </main>
@@ -45,10 +45,12 @@
   <main id="lobby" class="screen hidden">
     <div class="lobby-content">
       <div class="lobby-heading">
-        <div><div class="kicker"><span></span> SWITCHYARD</div><h2>Match lobby</h2></div>
+        <h2>Match lobby</h2>
         <div id="invite" class="invite hidden">
-          <label for="invite-code">SHARE JOIN CODE</label>
-          <div class="invite-row"><select id="invite-code" aria-label="LAN adapter and join code"></select><button id="copy" class="quiet" type="button">Copy</button></div>
+          <label for="invite-code">LAN ADAPTER / JOIN CODE</label>
+          <div class="invite-row"><select id="invite-code"></select><button id="copy" class="quiet" type="button">Copy code</button></div>
+          <label for="invite-link">INVITE LINK</label>
+          <div class="invite-row"><input id="invite-link" type="url" readonly><button id="copy-link" class="quiet" type="button">Copy link</button></div>
           <small id="invite-address"></small>
         </div>
       </div>
@@ -60,6 +62,7 @@
         <section class="panel">
           <div class="panel-title"><h3>Match rules</h3></div>
           <form id="settings">
+            <label>ARENA<select id="map"></select></label>
             <label>MODE<select id="mode"><option value="ffa">Free-for-all</option><option value="teams">Teams</option></select></label>
             <label id="teams-field" class="hidden">TEAM ASSIGNMENT<select id="teams"><option value="random">Random each round</option><option value="manual">Host assigns players</option></select></label>
             <div class="fields">
@@ -76,8 +79,9 @@
   </main>
 
   <main id="game" class="screen hidden">
+    <div id="nametags" aria-hidden="true"></div>
     <div id="match-info">
-      <span id="game-mode"></span><strong id="clock"></strong><span id="team-score"></span>
+      <span id="game-map"></span><span id="game-mode"></span><strong id="clock"></strong><span id="team-score"></span>
     </div>
     <div id="kill-feed" aria-live="off"></div>
     <div id="hud" class="hidden">
@@ -86,25 +90,59 @@
       <div id="protection"></div>
       <div id="hud-bottom">
         <div class="hud-stat"><small>HEALTH</small><strong id="health"></strong></div>
-        <div class="hud-stat bounty"><small>BOUNTY</small><strong id="own-bounty"></strong></div>
+        <div class="hud-stat bounty"><small id="bounty-label">BOUNTY</small><strong id="own-bounty"></strong></div>
+        <div id="weapon-keys" aria-label="Weapon hotkeys">
+          <span data-weapon="pulse"><kbd>1</kbd> Pulse</span>
+          <span data-weapon="scatter"><kbd>2</kbd> Scatter</span>
+          <span data-weapon="rail"><kbd>3</kbd> Rail</span>
+          <span data-weapon="knife"><kbd>Q</kbd> Knife</span>
+          <span class="weapon-menu-hint"><kbd>Esc</kbd> Click to equip</span>
+        </div>
         <div class="hud-stat ammo"><small id="hud-weapon"></small><strong id="ammo"></strong></div>
       </div>
     </div>
     <div id="pause" class="center-panel hidden">
-      <h2>Ready to move?</h2>
-      <p>Click below to capture the mouse.</p>
+      <h2>Mouse released</h2>
+      <p>Click a weapon to equip it, then return to the match.</p>
+      <div id="pause-weapons" class="weapon-picker" role="group" aria-label="Equip weapon">
+        <button type="button" data-weapon="pulse" aria-pressed="false" aria-keyshortcuts="1"><kbd>1</kbd> Pulse</button>
+        <button type="button" data-weapon="scatter" aria-pressed="false" aria-keyshortcuts="2"><kbd>2</kbd> Scatter</button>
+        <button type="button" data-weapon="rail" aria-pressed="false" aria-keyshortcuts="3"><kbd>3</kbd> Rail</button>
+        <button type="button" data-weapon="knife" aria-pressed="false" aria-keyshortcuts="Q"><kbd>Q</kbd> Knife</button>
+      </div>
       <button id="resume" class="primary" type="button">Return to match</button>
       <p id="pointer-status" class="message" role="status"></p>
     </div>
     <div id="deploy" class="center-panel wide hidden">
-      <div class="kicker"><span></span> SWITCHYARD</div>
-      <h2 id="deploy-title">Choose your weapon</h2>
-      <p id="deploy-description"></p>
-      <div id="loadout" aria-label="Weapon choices">
-        <button type="button" data-weapon="pulse" aria-pressed="true"><span>01</span><strong>Pulse</strong><small>Rapid fire · 24 charge</small></button>
-        <button type="button" data-weapon="scatter" aria-pressed="false"><span>02</span><strong>Scatter</strong><small>Close range · 6 charge</small></button>
-        <button type="button" data-weapon="rail" aria-pressed="false"><span>03</span><strong>Rail</strong><small>Long range · 8 charge</small></button>
+      <div id="deploy-heading">
+        <div class="kicker"><span></span><b id="deploy-map"></b></div>
+        <h2 id="deploy-title">Choose your weapon</h2>
+        <p id="deploy-description"></p>
       </div>
+      <div id="spectating" class="hidden">
+        <div class="spectator-row">
+          <div>
+            <div class="kicker"><span></span> Spectating</div>
+            <h2 id="spectator-target" class="player-team"></h2>
+          </div>
+          <div id="spectator-controls" role="group" aria-label="Switch spectator target">
+            <button id="spectate-prev" class="quiet" type="button" aria-label="Previous player" aria-keyshortcuts="ArrowLeft" title="Previous player (Left Arrow)">←</button>
+            <button id="spectate-next" class="quiet" type="button" aria-label="Next player" aria-keyshortcuts="ArrowRight" title="Next player (Right Arrow)">→</button>
+          </div>
+        </div>
+        <p id="spectator-description"></p>
+      </div>
+      <div id="loadout" aria-label="Weapon choices">
+        <button type="button" data-weapon="pulse" aria-pressed="true"><span>1</span><strong>Pulse</strong><small>Rapid fire · 24 charge · 1.5× scope</small></button>
+        <button type="button" data-weapon="scatter" aria-pressed="false"><span>2</span><strong>Scatter</strong><small>Close range · 6 charge</small></button>
+        <button type="button" data-weapon="rail" aria-pressed="false"><span>3</span><strong>Rail</strong><small>Long range · 8 charge · 2.5× scope</small></button>
+        <button type="button" data-weapon="knife" aria-pressed="false"><span>Q</span><strong>Knife</strong><small>Slash 60 / Throw 30</small></button>
+      </div>
+      <section id="highlights" class="hidden" aria-labelledby="highlights-title">
+        <h3 id="highlights-title">Round highlights</h3>
+        <dl id="highlight-list"></dl>
+        <p id="no-highlights" class="hidden">No eliminations this round.</p>
+      </section>
       <button id="deploy-button" class="primary" type="button">Deploy</button>
       <button id="next-round" class="primary hidden" type="button">Back to lobby</button>
       <p id="game-status" class="message" role="status"></p>
@@ -115,7 +153,11 @@
     </div>
   </main>
 
-  <footer id="footer"><span>BOUNTY YARD</span><span id="controls"><kbd>W A S D</kbd> Move <kbd>Mouse</kbd> Aim <kbd>Click</kbd> Shoot <kbd>R</kbd> Reload <kbd>Tab</kbd> Scores</span></footer>
+  <footer id="footer"><span>BOUNTY YARD</span><span id="controls">
+    <span><kbd>W A S D</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>Mouse</kbd> Aim</span><span><kbd>Left click</kbd> Shoot / Slash</span>
+    <span><kbd>Right click</kbd> Scope / Throw knife</span><span><kbd>C / L Shift</kbd> Crouch</span><span><kbd>Ctrl / X</kbd> Toggle sprint</span>
+    <span><kbd>R</kbd> Reload</span><span><kbd>Tab</kbd> Scores</span>
+  </span></footer>
   <noscript><p class="fatal">Enable JavaScript to play Bounty Yard.</p></noscript>
 </body>
 </html>
