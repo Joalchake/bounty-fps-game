@@ -166,6 +166,21 @@ function buildYard(arena){
     box(mesh,b.x,b.z,b.w,b.d,b.h,b.c,styles[b.kind]??3,b.y);
     yardDetails(mesh,b);
   }
+  for(const exit of arena.extractions??[]){
+    const color="#83d4a0";
+    for(let i=0;i<24;i++){
+      const angle=Math.PI*i/12;
+      const x=exit.x+Math.sin(angle)*exit.radius;
+      const z=exit.z+Math.cos(angle)*exit.radius;
+      box(mesh,x,z,.2,exit.radius*.19,.095,color,4,.035,angle+Math.PI/2);
+    }
+    for(const side of [-1,1]){
+      const x=exit.x+side*2.35;
+      box(mesh,x,exit.z,.31,.31,3,"#4a5746");
+      box(mesh,x,exit.z,.38,.38,.28,color,4,2.95);
+    }
+    box(mesh,exit.x,exit.z,4.9,.2,.17,color,4,2.95);
+  }
   for(let angle=0;angle<Math.PI*2;angle+=.15){
     const x=Math.sin(angle)*(arena.bounds.x+52),z=Math.cos(angle)*(depth+55);
     const height=8+8*Math.sin(angle*9)**2+7*Math.cos(angle*4)**2;
@@ -212,6 +227,21 @@ function arenaLine(mesh,zone){
     for(let z=-zone.z+3;z<zone.z;z+=8) box(mesh,sign*zone.x,z,.07,.15,.33,"#e9b56a",4);
     for(let x=-zone.x+3;x<zone.x;x+=8) box(mesh,x,sign*zone.z,.15,.07,.33,"#e9b56a",4);
   }
+}
+
+function raidLoot(mesh,loot){
+  const {x,z,kind}=loot;
+  if(kind==="body"){
+    box(mesh,x,z,.62,1.44,.24,"#454744",3,0,.4);
+    box(mesh,x-.25,z-.58,.31,.34,.27,"#5e6759",3,0,.4);
+    box(mesh,x+.28,z+.21,.58,.73,.33,"#8f5e54",3,0,.4);
+    box(mesh,x+.27,z+.21,.38,.47,.045,"#f09282",4,.33,.4);
+    return;
+  }
+  box(mesh,x,z,1.15,.74,.5,"#665741",2);
+  box(mesh,x,z,1.19,.78,.12,"#d39b55",3,.48);
+  box(mesh,x,z+.39,.25,.08,.23,"#f6c780",4,.3);
+  for(const side of [-1,1]) box(mesh,x+side*.37,z,.11,.785,.045,"#e9b86a",4,.6);
 }
 
 function blade(mesh,x,y,z,yaw,size=1){
@@ -271,10 +301,12 @@ export function makeRenderer(canvas,arena,nametags){
   if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
   gl.useProgram(program);
   const staticBuffer=gl.createBuffer();
+  const lootBuffer=gl.createBuffer();
   const dynamicBuffer=gl.createBuffer();
   const lineBuffer=gl.createBuffer();
   const labels=new Map();
   let staticVertices=0;
+  let previousLoot, lootKey="", lootVertices=0;
   function setArena(next){
     const mesh=new Float32Array(buildYard(next));
     gl.bindBuffer(gl.ARRAY_BUFFER,staticBuffer);
@@ -302,13 +334,15 @@ export function makeRenderer(canvas,arena,nametags){
     return {right,up,forward,horizontalScale,scale};
   }
   function renderNametags(camera,frame,view,width,height){
+    const mode=frame.state?.settings.mode;
+    const visible=frame.firstPerson&&mode!=="extraction";
     for(const [id,label] of labels){
-      if(!frame.firstPerson||id===frame.subject||!frame.players.get(id)?.alive){
+      if(!visible||id===frame.subject||!frame.players.get(id)?.alive){
         label.remove();
         labels.delete(id);
       }
     }
-    if(!frame.firstPerson) return;
+    if(!visible) return;
     // Project the same head positions as the 3D view onto a layer above the canvas.
     for(const p of frame.players.values()){
       if(!p.alive||p.id===frame.subject) continue;
@@ -336,7 +370,7 @@ export function makeRenderer(canvas,arena,nametags){
       label.hidden=false;
       label.dataset.team=p.team;
       const wanted=label.firstElementChild;
-      wanted.hidden=p.bounty!==frame.state.mostWanted;
+      wanted.hidden=mode==="duel"||p.bounty!==frame.state.mostWanted;
       if(!wanted.hidden){
         const value="WANTED · "+p.bounty;
         if(wanted.textContent!==value) wanted.textContent=value;
@@ -351,6 +385,21 @@ export function makeRenderer(canvas,arena,nametags){
     for(const [index,size,offset] of attributes) gl.vertexAttribPointer(index,size,gl.FLOAT,false,40,offset);
     gl.drawArrays(mode,0,count);
   }
+  function drawLoot(loot){
+    if(loot!==previousLoot){
+      previousLoot=loot;
+      const key=loot?.map(({id,x,z})=>`${id}:${x},${z}`).join("|")??"";
+      if(key!==lootKey){
+        lootKey=key;
+        const mesh=[];
+        for(const point of loot??[]) raidLoot(mesh,point);
+        lootVertices=mesh.length/10;
+        gl.bindBuffer(gl.ARRAY_BUFFER,lootBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(mesh),gl.STATIC_DRAW);
+      }
+    }
+    draw(lootBuffer,lootVertices,gl.TRIANGLES);
+  }
   function render(camera,frame){
     const dpi=Math.min(1.5,window.devicePixelRatio||1);
     const clientWidth=canvas.clientWidth,clientHeight=canvas.clientHeight;
@@ -362,6 +411,7 @@ export function makeRenderer(canvas,arena,nametags){
     renderNametags(camera,frame,projection,clientWidth,clientHeight);
     draw(staticBuffer,staticVertices,gl.TRIANGLES);
     if(!frame.state) return;
+    drawLoot(frame.state.loot);
     const activeMesh=[];
     arenaLine(activeMesh,frame.state.zone);
     for(const p of frame.players.values()) if(p.alive && (p.id!==frame.subject || !frame.firstPerson)) actor(activeMesh,p,frame.now);

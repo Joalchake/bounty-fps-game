@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="A LAN arena shooter for 2–16 players. Join with your host's invite link or code.">
+  <meta name="description" content="Host an arena round, duel a friend, or raid Frontier Crossing in your browser.">
   <meta name="theme-color" content="#161a18">
   <title>Bounty Yard</title>
-  <link rel="stylesheet" href="./yard.css?v=4">
-  <script type="module" src="./app.js?v=4"></script>
+  <link rel="stylesheet" href="./yard.css?v=6">
+  <script type="module" src="./app.js?v=6"></script>
 </head>
 <body>
   <canvas id="view" aria-label="3D arena"></canvas>
@@ -18,27 +18,29 @@
       <span>BOUNTY<span class="brand-light">YARD</span></span>
     </div>
     <button id="leave" class="quiet hidden" type="button">Leave lobby</button>
-    <span id="connection" class="status"><i></i> LAN multiplayer</span>
+    <span class="status"><i></i><span id="connection">Browser multiplayer</span></span>
   </header>
 
   <main id="entry" class="screen">
     <div class="entry-content">
-      <div class="kicker"><span></span><span id="entry-label">LAN ARENA SHOOTER</span></div>
       <h1>BOUNTY<br><em>YARD<span>.</span></em></h1>
-      <p id="entry-intro" class="intro">Take their bounty. Keep yours.</p>
+      <p class="intro">Host a game or join with a friend’s code.</p>
       <form id="join-form" autocomplete="off">
         <div class="fields">
           <label>PLAYER NAME<input id="name" name="name" maxlength="18" required placeholder="Your name"></label>
-          <label id="code-label">JOIN CODE<input id="code" name="code" maxlength="8" pattern="[A-Fa-f0-9]{8}" required placeholder="8 HEX CHARACTERS" autocapitalize="characters" spellcheck="false"></label>
+          <label>JOIN CODE<input id="code" name="code" maxlength="8" pattern="[A-Fa-f0-9]{8}" required placeholder="8 characters" autocapitalize="characters" spellcheck="false"></label>
         </div>
-        <button id="join" class="primary join" type="submit"><span>Join lobby</span><span aria-hidden="true">↗</span></button>
+        <div class="entry-actions">
+          <button id="host" class="primary" type="button">Host lobby <span aria-hidden="true">↗</span></button>
+          <button id="join" class="quiet" type="submit">Join lobby</button>
+        </div>
         <p id="entry-error" class="message" role="status"></p>
       </form>
     </div>
     <aside id="location" class="location">
       <div class="sector-icon" aria-hidden="true">⌖</div>
-      <div><small>3 ARENAS</small><strong>Switchyard · Drydock · Quarry</strong></div>
-      <span>2–16 players</span>
+      <div><small>4 MAPS</small><strong>Switchyard · Drydock · Quarry · Frontier Crossing</strong></div>
+      <span>Up to 16 players</span>
     </aside>
   </main>
 
@@ -47,11 +49,10 @@
       <div class="lobby-heading">
         <h2>Match lobby</h2>
         <div id="invite" class="invite hidden">
-          <label for="invite-code">LAN ADAPTER / JOIN CODE</label>
-          <div class="invite-row"><select id="invite-code"></select><button id="copy" class="quiet" type="button">Copy code</button></div>
+          <label for="invite-code">JOIN CODE</label>
+          <div class="invite-row"><input id="invite-code" readonly><button id="copy" class="quiet" type="button">Copy code</button></div>
           <label for="invite-link">INVITE LINK</label>
           <div class="invite-row"><input id="invite-link" type="url" readonly><button id="copy-link" class="quiet" type="button">Copy link</button></div>
-          <small id="invite-address"></small>
         </div>
       </div>
       <div class="lobby-grid">
@@ -62,17 +63,24 @@
         <section class="panel">
           <div class="panel-title"><h3>Match rules</h3></div>
           <form id="settings">
-            <label>ARENA<select id="map"></select></label>
-            <label>MODE<select id="mode"><option value="ffa">Free-for-all</option><option value="teams">Teams</option></select></label>
+            <label>MODE<select id="mode"><option value="ffa">Free-for-all</option><option value="teams">Teams</option><option value="duel">Duel</option><option value="extraction">Extraction</option></select></label>
+            <label id="map-field">ARENA<select id="map"></select></label>
+            <p id="extraction-map" class="muted hidden">Frontier Crossing</p>
             <label id="teams-field" class="hidden">TEAM ASSIGNMENT<select id="teams"><option value="random">Random each round</option><option value="manual">Host assigns players</option></select></label>
-            <div class="fields">
-              <label>WIN CONDITION<select id="goal"><option value="time">Time limit</option><option value="bounty">Bounty target</option></select></label>
+            <div id="round-limit" class="fields">
+              <label id="goal-field">WIN CONDITION<select id="goal"><option value="time">Time limit</option><option value="bounty">Bounty target</option></select></label>
               <label><span id="limit-label">MINUTES</span><select id="limit"></select></label>
             </div>
           </form>
           <p id="rule-help" class="muted"></p>
           <button id="start" class="primary hidden" type="button">Start round <span aria-hidden="true">↗</span></button>
           <p id="lobby-status" class="message" role="status"></p>
+        </section>
+        <section id="stash" class="panel hidden" aria-labelledby="stash-title">
+          <div class="panel-title"><h3 id="stash-title">Stash and market</h3><span id="stash-coins"></span></div>
+          <p class="muted">Pack up to three guns and five heals. You always carry a knife.</p>
+          <table id="stash-table"><thead><tr><th scope="col">Item</th><th scope="col">Stash</th><th scope="col">Pack</th><th scope="col">Market</th></tr></thead><tbody id="stash-rows"></tbody></table>
+          <p id="stash-status" class="message" role="status"></p>
         </section>
       </div>
     </div>
@@ -84,10 +92,16 @@
       <span id="game-map"></span><span id="game-mode"></span><strong id="clock"></strong><span id="team-score"></span>
     </div>
     <div id="kill-feed" aria-live="off"></div>
+    <div id="raid-map-panel" class="hidden">
+      <canvas id="raid-map" width="244" height="220" aria-label="Raid map. Amber squares are chests, red diamonds are bodies, and green rings are extraction points."></canvas>
+      <div class="raid-legend"><span>■ Chest</span><span>◆ Body</span><span>○ Exit</span></div>
+    </div>
     <div id="hud" class="hidden">
       <div id="crosshair" aria-hidden="true"></div>
       <div id="damage" aria-hidden="true"></div>
       <div id="protection"></div>
+      <p id="raid-prompt" class="hidden"></p>
+      <p id="raid-notice" class="hidden" role="status"></p>
       <div id="hud-bottom">
         <div class="hud-stat"><small>HEALTH</small><strong id="health"></strong></div>
         <div class="hud-stat bounty"><small id="bounty-label">BOUNTY</small><strong id="own-bounty"></strong></div>
@@ -96,14 +110,14 @@
           <span data-weapon="scatter"><kbd>2</kbd> Scatter</span>
           <span data-weapon="rail"><kbd>3</kbd> Rail</span>
           <span data-weapon="knife"><kbd>Q</kbd> Knife</span>
-          <span class="weapon-menu-hint"><kbd>Esc</kbd> Click to equip</span>
+          <span id="heal-key" class="hidden"><kbd>H</kbd> <span id="raid-heals"></span></span>
+          <span id="interact-key" class="hidden"><kbd>E</kbd> Interact</span>
         </div>
         <div class="hud-stat ammo"><small id="hud-weapon"></small><strong id="ammo"></strong></div>
       </div>
     </div>
     <div id="pause" class="center-panel hidden">
       <h2>Mouse released</h2>
-      <p>Click a weapon to equip it, then return to the match.</p>
       <div id="pause-weapons" class="weapon-picker" role="group" aria-label="Equip weapon">
         <button type="button" data-weapon="pulse" aria-pressed="false" aria-keyshortcuts="1"><kbd>1</kbd> Pulse</button>
         <button type="button" data-weapon="scatter" aria-pressed="false" aria-keyshortcuts="2"><kbd>2</kbd> Scatter</button>
@@ -138,6 +152,10 @@
         <button type="button" data-weapon="rail" aria-pressed="false"><span>3</span><strong>Rail</strong><small>Long range · 8 charge · 2.5× scope</small></button>
         <button type="button" data-weapon="knife" aria-pressed="false"><span>Q</span><strong>Knife</strong><small>Slash 60 / Throw 30</small></button>
       </div>
+      <section id="raid-pack" class="hidden" aria-labelledby="raid-pack-title">
+        <h3 id="raid-pack-title">Packed for this raid</h3>
+        <p id="raid-pack-items"></p>
+      </section>
       <section id="highlights" class="hidden" aria-labelledby="highlights-title">
         <h3 id="highlights-title">Round highlights</h3>
         <dl id="highlight-list"></dl>
@@ -149,14 +167,14 @@
     </div>
     <div id="scoreboard" class="center-panel hidden">
       <h2>Scoreboard</h2>
-      <table><thead><tr><th scope="col">Player</th><th scope="col">Bounty</th><th scope="col">Elims</th><th scope="col">Deaths</th></tr></thead><tbody id="score-rows"></tbody></table>
+      <table><thead><tr><th scope="col">Player</th><th id="score-bounty" scope="col">Bounty</th><th scope="col">Elims</th><th scope="col">Deaths</th></tr></thead><tbody id="score-rows"></tbody></table>
     </div>
   </main>
 
   <footer id="footer"><span>BOUNTY YARD</span><span id="controls">
     <span><kbd>W A S D</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>Mouse</kbd> Aim</span><span><kbd>Left click</kbd> Shoot / Slash</span>
-    <span><kbd>Right click</kbd> Scope / Throw knife</span><span><kbd>C / L Shift</kbd> Crouch</span><span><kbd>Ctrl / X</kbd> Toggle sprint</span>
-    <span><kbd>R</kbd> Reload</span><span><kbd>Tab</kbd> Scores</span>
+    <span><kbd>Right click</kbd> Scope / Throw knife</span><span><kbd>C / L Shift</kbd> Crouch / Slide while sprinting</span><span><kbd>Ctrl / X</kbd> Toggle sprint</span>
+    <span><kbd>R</kbd> Reload</span><span><kbd>Esc</kbd> Release mouse</span><span><kbd>Tab</kbd> Scores</span>
   </span></footer>
   <noscript><p class="fatal">Enable JavaScript to play Bounty Yard.</p></noscript>
 </body>

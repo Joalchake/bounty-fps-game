@@ -1,5 +1,6 @@
 [
   {"id": "switchyard", "file": "arena.json"},
   {"id": "drydock", "file": "drydock.json"},
-  {"id": "quarry", "file": "quarry.json"}
+  {"id": "quarry", "file": "quarry.json"},
+  {"id": "frontier", "file": "frontier.json"}
 ]
