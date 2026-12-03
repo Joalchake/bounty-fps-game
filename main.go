@@ -3,12 +3,10 @@ package main
 import (
 	"crypto/rand"
 	"crypto/subtle"
-	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -21,41 +19,51 @@ import (
 	"os/exec"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
-//go:embed web
-var content embed.FS
-
-const defaultPort = 27182
+const (
+	defaultPort      = 27182
+	clientVersion    = 7
+	defaultPlayerURL = "https://joalchake.github.io/bounty-fps-game/"
+)
 
 type server struct {
-	game   *match
-	admin  string
-	codes  []address
-	origin string
+	game         *match
+	admin        string
+	codes        []address
+	origin       string
+	playerOrigin string
 }
 type address struct {
 	IP       string `json:"ip"`
 	Code     string `json:"code"`
 	Adapter  string `json:"adapter"`
+	Link     string `json:"link,omitempty"`
 	priority int
 }
 type request struct {
-	Name   string   `json:"name"`
-	Admin  string   `json:"admin"`
-	Token  string   `json:"token"`
-	Life   int      `json:"life"`
-	Input  controls `json:"input"`
-	Action action   `json:"action"`
+	Version int      `json:"version"`
+	Name    string   `json:"name"`
+	Admin   string   `json:"admin"`
+	Code    string   `json:"code"`
+	Profile string   `json:"profile"`
+	Token   string   `json:"token"`
+	Life    int      `json:"life"`
+	Input   controls `json:"input"`
+	Action  action   `json:"action"`
 }
 type response struct {
-	State *snapshot `json:"state,omitempty"`
-	Error string    `json:"error,omitempty"`
-	Token string    `json:"token,omitempty"`
-	ID    int       `json:"id,omitempty"`
-	Codes []address `json:"codes,omitempty"`
+	Version int       `json:"version,omitempty"`
+	State   *snapshot `json:"state,omitempty"`
+	Error   string    `json:"error,omitempty"`
+	Token   string    `json:"token,omitempty"`
+	ID      int       `json:"id,omitempty"`
+	Code    string    `json:"code,omitempty"`
+	Profile string    `json:"profile,omitempty"`
+	Codes   []address `json:"codes,omitempty"`
 }
 
 func randomToken() (string, error) {
@@ -98,14 +106,22 @@ func localAddresses() []address {
 				priority = 4
 			}
 			raw := ip.As4()
-			addresses = append(addresses, address{ip.String(), strings.ToUpper(hex.EncodeToString(raw[:])), adapter.Name, priority})
+			addresses = append(addresses, address{IP: ip.String(), Code: strings.ToUpper(hex.EncodeToString(raw[:])), Adapter: adapter.Name, priority: priority})
 		}
 	}
 	sort.SliceStable(addresses, func(i, j int) bool { return addresses[i].priority < addresses[j].priority })
 	if len(addresses) == 0 {
-		addresses = append(addresses, address{"127.0.0.1", "7F000001", "This PC only", 0})
+		addresses = append(addresses, address{IP: "127.0.0.1", Code: "7F000001", Adapter: "This PC only"})
 	}
 	return addresses
+}
+
+func inviteLink(base url.URL, code string) string {
+	query := base.Query()
+	query.Del("join")
+	query.Set("c", code)
+	base.RawQuery, base.Fragment = query.Encode(), ""
+	return base.String()
 }
 
 func lanIP(ip netip.Addr) bool {
@@ -122,7 +138,7 @@ func (s *server) approved(r *http.Request) bool {
 	if err != nil || u.User != nil {
 		return false
 	}
-	if s.origin != "" && origin == s.origin {
+	if origin == s.origin || origin == s.playerOrigin {
 		return true
 	}
 	if u.Scheme == "https" && strings.HasSuffix(u.Hostname(), ".github.io") && u.Port() == "" {
@@ -171,66 +187,104 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, response{Error: "That game endpoint does not exist."})
 		return
 	}
-	var in request
-	defer r.Body.Close()
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, response{Error: "Invalid game request."})
+	in, ok := readGameRequest(w, r)
+	if !ok {
+		return
+	}
+	if r.URL.Path == "/_yard/join" && in.Version != clientVersion {
+		writeJSON(w, http.StatusConflict, response{Error: "This is an older player page. Open the updated player page or the LAN address from the host."})
 		return
 	}
 	now := time.Now()
 	m := s.game
 	m.Lock()
+	var p *player
 	var out response
-	status := http.StatusOK
+	var status int
 	if r.URL.Path == "/_yard/join" {
 		admin := ""
 		if ip.IsLoopback() && subtle.ConstantTimeCompare([]byte(in.Admin), []byte(s.admin)) == 1 {
 			admin = s.admin
 		}
-		p, err := m.join(in.Name, admin, s.admin, now)
-		if err != nil {
-			out.Error, status = err.Error(), http.StatusConflict
-		} else {
-			for token, connected := range m.players {
-				if connected == p {
-					out.Token = token
-					break
-				}
-			}
-			out.ID = p.ID
-			if p.Host {
-				out.Codes = s.codes
-			}
-		}
-	} else if p := m.players[in.Token]; p != nil {
-		p.lastSeen = now
-		if in.Action.Type == "leave" {
-			delete(m.players, in.Token)
-		} else {
-			if in.Life == p.Life && p.Alive {
-				in.Input.Yaw = math.Remainder(in.Input.Yaw, 2*math.Pi)
-				in.Input.Pitch = max(-1.46, min(1.46, in.Input.Pitch))
-				in.Input.Forward = max(-1, min(1, in.Input.Forward))
-				in.Input.Strafe = max(-1, min(1, in.Input.Strafe))
-				p.input = in.Input
-			}
-			if err := m.command(p, in.Action, now); err != nil {
-				out.Error = err.Error()
-			}
-			out.ID = p.ID
-			if p.Host {
-				out.Codes = s.codes
-			}
-		}
+		p, out, status = joinPlayer(m, in.Name, admin, s.admin, now)
 	} else {
-		status, out.Error = http.StatusUnauthorized, "Your seat expired. Join the lobby again."
+		p, out, status = pollPlayer(m, in, now)
 	}
-	if status == http.StatusOK && in.Action.Type != "leave" {
-		state := m.snapshot(now)
+	if p != nil && p.Host {
+		out.Codes = s.codes
+	}
+	body, err := encodeGameResponse(m, p, status, out, now)
+	m.Unlock()
+	writeGameResponse(w, body, status, err)
+}
+
+func readGameRequest(w http.ResponseWriter, r *http.Request) (request, bool) {
+	var in request
+	defer r.Body.Close()
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, response{Error: "Invalid game request."})
+		return in, false
+	}
+	return in, true
+}
+
+func joinPlayer(m *match, name, admin, secret string, now time.Time) (*player, response, int) {
+	p, err := m.join(name, admin, secret, now)
+	if err != nil {
+		return nil, response{Error: err.Error()}, http.StatusConflict
+	}
+	for token, connected := range m.players {
+		if connected == p {
+			return p, response{Token: token, ID: p.ID, Version: clientVersion}, http.StatusOK
+		}
+	}
+	return nil, response{Error: "Could not assign a lobby seat."}, http.StatusInternalServerError
+}
+
+func pollPlayer(m *match, in request, now time.Time) (*player, response, int) {
+	p := m.players[in.Token]
+	if p == nil {
+		return nil, response{Error: "Your seat expired. Join the lobby again."}, http.StatusUnauthorized
+	}
+	p.lastSeen = now
+	if in.Action.Type == "leave" {
+		m.disconnect(in.Token)
+		return nil, response{}, http.StatusOK
+	}
+	if in.Life == p.Life && p.Alive && m.stage == "play" {
+		m.equip(p, in.Input.Weapon, now)
+		in.Input.Throw = p.Weapon == knifeWeapon && (in.Input.Throw || p.input.Throw)
+		in.Input.Yaw = math.Remainder(in.Input.Yaw, 2*math.Pi)
+		in.Input.Pitch = max(-1.46, min(1.46, in.Input.Pitch))
+		in.Input.Forward = max(-1, min(1, in.Input.Forward))
+		in.Input.Strafe = max(-1, min(1, in.Input.Strafe))
+		p.input = in.Input
+		if p.Active {
+			at := now.UnixMilli()
+			if in.Input.Jump && at-p.Jumped >= jumpDuration.Milliseconds() {
+				p.Jumped = at
+				p.Slide = nil
+			} else if in.Input.Slide {
+				p.startSlide(at)
+			}
+		}
+	}
+	out := response{ID: p.ID}
+	if err := m.command(p, in.Action, now); err != nil {
+		out.Error = err.Error()
+	}
+	return p, out, http.StatusOK
+}
+
+func encodeGameResponse(m *match, p *player, status int, out response, now time.Time) ([]byte, error) {
+	if status == http.StatusOK && p != nil {
+		state := m.snapshotFor(now, p)
 		out.State = &state
 	}
-	body, err := json.Marshal(out)
-	m.Unlock()
+	return json.Marshal(out)
+}
+
+func writeGameResponse(w http.ResponseWriter, body []byte, status int, err error) {
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, response{Error: "Failed to read match state."})
 		return
@@ -255,57 +309,99 @@ func launch(address string) {
 	}
 }
 
-func main() {
-	bind := flag.String("bind", "0.0.0.0", "IPv4 bind address")
-	port := flag.Int("port", defaultPort, "HTTP port (the GitHub Pages client uses 27182)")
-	noOpen := flag.Bool("no-open", false, "print the host URL without opening a browser")
-	origin := flag.String("origin", "", "optional additional HTTPS client origin")
-	flag.Parse()
-	log.SetFlags(0)
-	raw, err := content.ReadFile("web/arena.json")
-	if err != nil {
-		log.Fatal(err)
-	}
-	var world arena
-	if err = json.Unmarshal(raw, &world); err != nil {
-		log.Fatal(err)
-	}
-	admin, err := randomToken()
-	if err != nil {
-		log.Fatal(err)
-	}
+func websiteHandler(s *browserHost) (http.Handler, error) {
 	client, err := fs.Sub(content, "web")
 	if err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
-	s := server{newMatch(world), admin, localAddresses(), *origin}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/_yard/", s.api)
 	mux.Handle("/", http.FileServer(http.FS(client)))
-	listener, err := net.Listen("tcp4", fmt.Sprintf("%s:%d", *bind, *port))
-	if err != nil {
-		log.Printf("Could not start Bounty Yard: %v", err)
-		if !*noOpen && runtime.GOOS == "windows" {
-			fmt.Print("Press Enter to close. ")
-			_, _ = fmt.Fscanln(os.Stdin)
-		}
+	return mux, nil
+}
+
+var browserMain func()
+
+func main() {
+	if browserMain != nil {
+		browserMain()
 		return
 	}
-	fmt.Println("BOUNTY YARD  /  LAN HOST")
-	hostURL := fmt.Sprintf("http://127.0.0.1:%d/#host=%s", *port, admin)
-	fmt.Println("\nJoin code   Network adapter       LAN address")
-	for _, a := range s.codes {
-		fmt.Printf("%-11s %-21s http://%s:%d/\n", a.Code, a.Adapter, a.IP, *port)
-	}
-	fmt.Printf("\nHost browser: %s\nKeep this window open while you play.\n", hostURL)
-	go func() {
-		ticker := time.NewTicker(time.Second / 60)
-		defer ticker.Stop()
-		for now := range ticker.C {
-			s.game.tick(now)
+	log.SetFlags(0)
+	httpPort := defaultPort
+	if value := os.Getenv("PORT"); value != "" {
+		var err error
+		httpPort, err = strconv.Atoi(value)
+		if err != nil || httpPort < 1 || httpPort > 65535 {
+			log.Fatal("PORT must be a number from 1 to 65535")
 		}
-	}()
-	if !*noOpen {
+	}
+	bind := flag.String("bind", "127.0.0.1", "HTTP bind address")
+	port := flag.Int("port", httpPort, "HTTP port")
+	noOpen := flag.Bool("no-open", false, "start the server without opening a browser")
+	dataDir := flag.String("data-dir", os.Getenv("YARD_DATA_DIR"), "directory for persistent player stashes")
+	signalOrigin := flag.String("signal-origin", os.Getenv("YARD_SIGNAL_ORIGIN"), "HTTPS origin allowed to use the LAN signaling relay")
+	signalProxy := flag.String("signal-trusted-proxy", os.Getenv("YARD_SIGNAL_TRUSTED_PROXY"), "proxy CIDR trusted to set X-Real-IP")
+	signalOnly := flag.Bool("signal-only", false, "serve the LAN signaling relay without the game website")
+	flag.Parse()
+	var proxy netip.Prefix
+	if *signalProxy != "" {
+		var err error
+		proxy, err = netip.ParsePrefix(*signalProxy)
+		if err != nil {
+			log.Fatal("-signal-trusted-proxy must be a CIDR prefix")
+		}
+	}
+	mux := http.NewServeMux()
+	if *signalOnly || *signalOrigin != "" {
+		mux.Handle("/_signal/", newSignalRelay(*signalOrigin, proxy))
+	}
+	if !*signalOnly {
+		worlds, err := loadArenas()
+		if err != nil {
+			log.Fatal(err)
+		}
+		profiles, err := openProfileStore(*dataDir)
+		if err != nil {
+			log.Fatalf("Could not open player stash storage: %v", err)
+		}
+		s, err := newBrowserHost(worlds, profiles, os.Getenv("YARD_JOIN_CODE_KEY"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		handler, err := websiteHandler(s)
+		if err != nil {
+			log.Fatal(err)
+		}
+		mux.Handle("/", handler)
+		go func() {
+			ticker := time.NewTicker(time.Second / 60)
+			defer ticker.Stop()
+			for now := range ticker.C {
+				s.tick(now)
+			}
+		}()
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort(*bind, strconv.Itoa(*port)))
+	if err != nil {
+		log.Fatalf("Could not start Bounty Yard: %v", err)
+	}
+	address := *listener.Addr().(*net.TCPAddr)
+	if address.IP.IsUnspecified() {
+		for _, local := range localAddresses() {
+			if local.IP != "127.0.0.1" {
+				log.Printf("LAN link (%s)  http://%s/", local.Adapter, net.JoinHostPort(local.IP, strconv.Itoa(address.Port)))
+			}
+		}
+		address.IP = net.IPv4(127, 0, 0, 1)
+	}
+	hostURL := "http://" + address.String() + "/"
+	if *signalOnly {
+		log.Printf("Bounty Yard signaling relay is listening at %s_signal/", hostURL)
+	} else {
+		log.Printf("Bounty Yard is serving the game at %s", hostURL)
+	}
+	if !*noOpen && !*signalOnly {
 		launch(hostURL)
 	}
 	web := http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 35 * time.Second, MaxHeaderBytes: 8192}

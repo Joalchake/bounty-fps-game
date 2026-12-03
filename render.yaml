@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: bounty-yard
+    runtime: docker
+    plan: free
+    healthCheckPath: /_yard/health
+    envVars:
+      - key: YARD_JOIN_CODE_KEY
+        generateValue: true
